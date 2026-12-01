@@ -156,6 +156,51 @@ describe('deriveRun: suite lines', () => {
   });
 });
 
+describe('deriveRun: unowned and accepted suite failures', () => {
+  const both = (result: 'warn' | 'accepted'): EventSpec[] => [
+    [SW, '2.1', 'suite', result, 1],
+    [SW, '2.2', 'suite', result, 1],
+  ];
+  const warned: EventSpec[] = [...RUN, ...attempt(1).slice(0, 2), ...both('warn')];
+
+  it('reads warn lines as a warning on no sprint, never an escalation', () => {
+    const [suite] = deriveRun(events(...warned)).suites;
+    expect(suite).toMatchObject({ escalated: false, accepted: null, latest: { result: 'warn', failures: [] } });
+    expect(suite!.latest.summary).toBe('suite warn #1');
+  });
+
+  it('keeps accepted lines out of the attempts and records the acceptance', () => {
+    const [suite] = deriveRun(events(...warned, ...both('accepted'))).suites;
+    expect(suite!.history.map((a) => a.result)).toEqual(['warn']);
+    expect(suite!.accepted).toMatchObject({ reason: 'suite accepted #1', sprints: ['2.1', '2.2'] });
+  });
+
+  it('a later run of the suite replaces the acceptance', () => {
+    const [suite] = deriveRun(events(...warned, ...both('accepted'), ...attempt(1))).suites;
+    expect(suite).toMatchObject({ accepted: null, latest: { result: 'pass' } });
+  });
+
+  it('clears an escalation once accepted', () => {
+    const atLimit = [...RUN, ...attempt(1, ['2.1']), ...attempt(2, ['2.1']), ...attempt(3, ['2.1'])];
+    const [suite] = deriveRun(events(...atLimit, [SW, '2.1', 'suite', 'accepted', 3])).suites;
+    expect(suite).toMatchObject({ escalated: false, accepted: { sprints: ['2.1'] }, latest: { result: 'fail' } });
+  });
+
+  it('ignores accepted lines with no suite attempt before them', () => {
+    expect(deriveRun(events(...RUN, ...both('accepted'))).suites).toEqual([]);
+  });
+
+  it('reads accepted on any other gate as unknown, with a warning', () => {
+    const line = (gate: string): string =>
+      `{"v":1,"ts":"2026-12-01T10:00:00Z","phase":2,"wave":1,"sprint":"2.1","gate":"${gate}","result":"accepted","attempt":1,"max":3,"summary":""}\n`;
+    const ok = readRunLog(line('suite'), 'p.jsonl');
+    expect([ok.warnings, ok.events[0]!.result]).toEqual([[], 'accepted']);
+    const bad = readRunLog(line('verify'), 'p.jsonl');
+    expect(bad.events[0]!.result).toBe('unknown');
+    expect(bad.warnings).toHaveLength(1);
+  });
+});
+
 describe('readRunLog: suite lines', () => {
   it('reads suite start and result lines with no warnings, defaulting max to 3', () => {
     const text = [

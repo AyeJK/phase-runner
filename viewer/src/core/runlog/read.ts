@@ -21,7 +21,8 @@
  * - Unknown `gate` / `result` values are kept as `unknown`, with the raw value
  *   in `rawGate` / `rawResult`, and one warning per value per file (at its
  *   first line), so a log from a newer writer doesn't bury the page in
- *   warnings. `result: "start"` is read without a warning on `implement`,
+ *   warnings. `result: "accepted"` is for `suite` lines only. `result: "start"`
+ *   is read without a warning on `implement`,
  *   `task` and `suite` lines only; on any other gate it is `unknown`.
  * - A `task` line carries its task number alone in `summary`. It is read into
  *   {@link RunEvent.task}; a `task` line whose `summary` isn't a whole number
@@ -201,6 +202,10 @@ function readLine(
   if (result === 'start' && !START_GATES.has(gate)) {
     result = 'unknown';
     warn(`Result "start" is only used on implement, task and suite lines, not ${show(rawGate)}; kept as "unknown"`);
+  }
+  if (result === 'accepted' && gate !== 'suite') {
+    result = 'unknown';
+    warn(`Result "accepted" is only used on suite lines, not ${show(rawGate)}; kept as "unknown"`);
   }
 
   // A task line names its task in `summary`; without a number it says nothing.

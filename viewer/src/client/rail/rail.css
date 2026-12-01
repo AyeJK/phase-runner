@@ -93,6 +93,9 @@
 .meta-state.manual {
   color: var(--manual);
 }
+.meta-state.warn {
+  color: var(--accent-text);
+}
 /* Not started, Waiting (and Deferred, Cut): plain grey words, no icon, no box. */
 .meta-state.plain,
 .meta-state.fail {
@@ -142,6 +145,9 @@
 .rail-end.manual strong {
   color: var(--manual);
 }
+.rail-end.warn strong {
+  color: var(--accent-text);
+}
 
 /* ---------- Waves: a heading line over one list of sprint rows ---------- */
 
@@ -183,12 +189,45 @@
   height: 12px;
 }
 
-/* The phase-end full test suite: quiet once it passes, red while it fails, pink at its retry limit. */
+/*
+ * The phase-end full test suite: quiet once it passes or you accept its failure,
+ * red while it fails, pink at its retry limit, amber when no sprint is to blame.
+ */
 .suite-state.failed {
   color: var(--failed);
 }
 .suite-state.escalated {
   color: var(--needs);
+}
+.suite-state.warned {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-text);
+}
+.suite-state.warned .i {
+  width: 12px;
+  height: 12px;
+}
+.run-note.warn {
+  background: var(--warn-bg);
+  border-left-color: var(--accent);
+}
+.run-note.warn b {
+  color: var(--accent-text);
+}
+.run-note.quiet {
+  background: var(--surface);
+  border-left-color: var(--border-strong);
+}
+.run-note.quiet b,
+.run-note.quiet .i {
+  color: var(--text-2);
+}
+.suite-accepted {
+  color: var(--text-3);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .suite-failures {
   display: grid;

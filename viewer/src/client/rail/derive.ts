@@ -58,7 +58,9 @@
  * {@link SuiteView}) is one line under the last wave. While it runs or has
  * failed with retries left, the run isn't over: the meta line reads its
  * state, there's no run-end banner, and the phase is in progress. At its
- * retry limit it needs you.
+ * retry limit it needs you. A failure no sprint caused (`warn`) is a warning
+ * on that line only, never on a sprint, and the run-end banner asks you to fix
+ * or accept it. An accepted failure is quiet: the phase can be complete.
  *
  * **Run notes** per sprint, in log order across every wave it ran in: each
  * failed attempt (with how it was resolved, once a later run of the same
@@ -93,6 +95,7 @@ import {
   currentSprintRun,
   currentSuite,
   isSuiteActive,
+  isSuiteSettled,
   phaseRuns,
   sprintRan,
   sprintStatus,
@@ -286,14 +289,18 @@ export interface RailView {
 /** The phase-end full test suite line under the last wave. */
 export interface SuiteView {
   state: SuiteState;
-  /** "Running", "Passed", "Failed", "Retrying", "Retry limit reached". */
+  /** "Running", "Passed", "Failed", "Retrying", "Retry limit reached", "Failing, not traced to a sprint", "Failure accepted". */
   stateText: string;
   /** "Attempt 2 of 3" on a retry or a failure; `null` on a first attempt that runs or passes. */
   attemptText: string | null;
   /** "3 min", "1 min so far"; "start not logged" never happens here (an attempt starts at its first line). */
   durationText: string;
-  /** The sprints the latest attempt failed on, each with its failure as logged, in first-seen order. Empty unless failed, retrying or escalated. */
+  /** The sprints the latest attempt failed on, each with its failure as logged, in first-seen order. Empty unless failed, retrying, escalated or accepted. */
   failures: Array<{ sprint: string; summary: string }>;
+  /** The failure no sprint caused, as logged, while `warned` or once accepted; otherwise `null`. */
+  warning: string | null;
+  /** When you accepted the failure and your reason (may be empty), or `null`. */
+  accepted: { time: string; reason: string } | null;
   /** The test count on a pass, the first failure on a fail, as logged. Empty while running. */
   summary: string;
 }
@@ -304,6 +311,8 @@ const SUITE_TEXT: Record<SuiteState, string> = {
   failed: 'Failed',
   retrying: 'Retrying',
   escalated: 'Retry limit reached',
+  warned: 'Failing, not traced to a sprint',
+  accepted: 'Failure accepted',
 };
 
 /** The latest run's suite as its rail line, or `null`. */
@@ -312,8 +321,8 @@ export function suiteView(runs: PhaseRuns | null, now: number = Date.now()): Sui
   if (!suite) return null;
   const state = suiteState(suite);
   const { latest } = suite;
-  const failedNow = state === 'failed' || state === 'retrying' || state === 'escalated';
-  const retry = latest.attempt > 1 || failedNow;
+  const failedNow = state === 'failed' || state === 'retrying' || state === 'escalated' || state === 'accepted';
+  const retry = latest.attempt > 1 || (failedNow && latest.result === 'fail');
   return {
     state,
     stateText: SUITE_TEXT[state],
@@ -323,6 +332,8 @@ export function suiteView(runs: PhaseRuns | null, now: number = Date.now()): Sui
       now,
     ),
     failures: failedNow ? latest.failures : [],
+    warning: (state === 'warned' || state === 'accepted') && latest.result === 'warn' ? latest.summary : null,
+    accepted: state === 'accepted' ? { time: formatTime(suite.accepted!.ts), reason: suite.accepted!.reason } : null,
     summary: latest.summary,
   };
 }
@@ -340,9 +351,9 @@ export interface PhaseMeta {
    */
   stateText: string;
   /** The state's icon and colour; `null` for the plain grey words. */
-  stateIcon: 'pass' | 'run' | 'needs' | 'manual' | null;
+  stateIcon: 'pass' | 'run' | 'needs' | 'manual' | 'warn' | null;
   /** The badge kind the state comes from (`tag` for the plain words). */
-  stateKind: 'pass' | 'run' | 'needs' | 'manual' | 'fail' | 'tag';
+  stateKind: 'pass' | 'run' | 'needs' | 'manual' | 'fail' | 'warn' | 'tag';
   /** Every eligible task done and nothing running or waiting on you: no status bar. */
   complete: boolean;
   done: number;
@@ -848,8 +859,8 @@ export function cardState(
 
 /**
  * The card state the latest run's full test suite gives a sprint, or `null`
- * when it says nothing about it (no suite, passed, or the sprint isn't one it
- * failed on or re-checks):
+ * when it says nothing about it (no suite, passed, accepted, no sprint to
+ * blame, or the sprint isn't one it failed on or re-checks):
  *
  * | State | When |
  * |-------|------|
@@ -863,7 +874,7 @@ export function suiteCardState(runs: PhaseRuns | null, sprintId: string): Sprint
   if (!suite) return null;
   const { latest } = suite;
   if (latest.result === 'running') return latest.retried.includes(sprintId) ? 'suite-retesting' : null;
-  if (latest.result !== 'fail') return null;
+  if (latest.result !== 'fail' || suite.accepted) return null;
   const retry = suite.retrying.find((r) => r.sprint === sprintId);
   if (retry) return retry.state === 'implementing' ? 're-implementing' : 'suite-retesting';
   if (!latest.failures.some((f) => f.sprint === sprintId)) return null;
@@ -888,8 +899,12 @@ export function sprintCardState(project: Project, sprint: Sprint): SprintState {
 
 /** The line under the last wave once the phase's run has ended. See {@link runEnd}. */
 export interface RunEnd {
-  /** `pass` (green): nothing needs you. `needs` (pink): a blocked task or an escalation. `manual` (violet): only manual tasks. */
-  kind: 'pass' | 'needs' | 'manual';
+  /**
+   * `pass` (green): nothing needs you. `needs` (pink): a blocked task or an
+   * escalation. `warn` (amber): the full test suite fails with no sprint to
+   * blame. `manual` (violet): only manual tasks.
+   */
+  kind: 'pass' | 'needs' | 'warn' | 'manual';
   /** "Phase run complete", or "Run paused" when sprints are left but something needs you. */
   title: string;
   /** "1 task needs your attention", or `null` when nothing does. */
@@ -918,6 +933,11 @@ export function runEnd(view: RailView): RunEnd | null {
   let tasks = 0;
   let escalations = 0;
   let needs = false;
+  let warnings = 0;
+  if (view.suite?.state === 'warned') {
+    items.push(`${GATE_NAMES.suite} failing, not traced to a sprint: fix and re-run it, or accept it`);
+    warnings++;
+  }
   if (view.suite?.state === 'escalated') {
     const ids = view.suite.failures.map((f) => f.sprint);
     const on = ids.length > 0 ? ` on sprint ${ids.join(', ')}` : '';
@@ -946,10 +966,10 @@ export function runEnd(view: RailView): RunEnd | null {
 
   const finished = sprints.every((s) => s.state === 'complete' || s.state === 'needs-you' || s.state === 'manual');
   if (!finished && items.length === 0) return null;
-  const n = tasks + escalations;
-  const noun = escalations === 0 ? 'task' : tasks === 0 ? 'escalation' : 'item';
+  const n = tasks + escalations + warnings;
+  const noun = warnings > 0 ? 'item' : escalations === 0 ? 'task' : tasks === 0 ? 'escalation' : 'item';
   return {
-    kind: needs ? 'needs' : items.length > 0 ? 'manual' : 'pass',
+    kind: needs ? 'needs' : warnings > 0 ? 'warn' : items.length > 0 ? 'manual' : 'pass',
     title: finished ? 'Phase run complete' : 'Run paused',
     attentionText: n === 0 ? null : `${plural(n, noun)} ${n === 1 ? 'needs' : 'need'} your attention`,
     items,
@@ -1044,10 +1064,17 @@ export function runNotes(runs: PhaseRuns | null, sprintId: string): RunNote[] {
     suite.history.forEach((a, i) => {
       const failure = a.failures.find((f) => f.sprint === sprintId);
       if (a.result !== 'fail' || !failure) return;
-      const passed = suite.history.slice(i + 1).find((later) => later.result === 'pass');
-      const resolution: AttemptResolution | null = passed
-        ? { implementAttempt: null, gate: 'suite', attempt: passed.attempt, ts: passed.updatedAt }
-        : null;
+      const later = suite.history.slice(i + 1);
+      const passed = later.find((l) => l.result === 'pass');
+      // A later `warn` attempt: the suite still fails, but no longer because of this sprint.
+      const cleared = passed ?? later.find((l) => l.result === 'warn');
+      let resolution: AttemptResolution | null = null;
+      if (cleared) {
+        resolution = { implementAttempt: null, gate: 'suite', attempt: cleared.attempt, ts: cleared.updatedAt };
+        if (!passed) resolution.outcome = 'cleared';
+      } else if (suite.accepted?.sprints.includes(sprintId)) {
+        resolution = { implementAttempt: null, gate: 'suite', attempt: a.attempt, ts: suite.accepted.ts, outcome: 'accepted' };
+      }
       notes.push({
         kind: 'failed',
         gate: 'suite',
@@ -1086,7 +1113,7 @@ export function phaseGroup(project: Project, phase: Phase): PhaseGroup {
   const suite = currentSuite(runs);
   const busy =
     phase.sprints.some((s) => isBusy(sprintCardState(project, s))) ||
-    (suite !== null && suiteState(suite) !== 'passed');
+    (suite !== null && !isSuiteSettled(suiteState(suite)));
   const complete = progress !== undefined && progress.eligible > 0 && progress.done === progress.eligible;
   if (complete && !busy) return 'complete';
   const started = hasWork(progress) || (runs !== null && runs.events.length > 0);

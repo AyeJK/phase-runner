@@ -1171,6 +1171,58 @@ describe('the phase-end full test suite', () => {
     expect(card(v, '8.2').runNotes).toHaveLength(3);
   });
 
+  const unowned = '40/42 passed; db.test.ts: expected 3 rows';
+  const each = (min: number, result: string, summary: string): LineSpec[] => [
+    [min, 3, '8.1', 'suite', result, 1, summary],
+    [min, 3, '8.2', 'suite', result, 1, summary],
+  ];
+
+  it('shows a failure no sprint caused as a warning, with every sprint left Complete', () => {
+    const p = project([...waves, ...start(15, 1), ...each(19, 'warn', unowned)]);
+    const v = rail(p, 8, at(20));
+    expect(v.suite).toMatchObject({ state: 'warned', stateText: 'Failing, not traced to a sprint', attemptText: null, failures: [], warning: unowned });
+    expect(v.rows.flatMap((r) => r.sprints.map((s) => [s.state, s.runNotes.length]))).toEqual([
+      ['complete', 0],
+      ['complete', 0],
+    ]);
+    expect(phaseBadge(p, p.phases[0]!)).toEqual({ kind: 'warn', text: 'Test suite warning' });
+    expect(phaseGroup(p, p.phases[0]!)).toBe('progress');
+    expect(runEnd(v)).toMatchObject({ kind: 'warn', title: 'Phase run complete', attentionText: '1 item needs your attention' });
+  });
+
+  it('goes quiet and complete once the warning is accepted', () => {
+    const p = project([...waves, ...start(15, 1), ...each(19, 'warn', unowned), ...each(22, 'accepted', 'known database check')]);
+    const v = rail(p, 8, at(30));
+    expect(v.suite).toMatchObject({
+      state: 'accepted',
+      stateText: 'Failure accepted',
+      warning: unowned,
+      accepted: { time: formatTime(new Date(at(22))), reason: 'known database check' },
+    });
+    expect(v.meta).toMatchObject({ stateText: 'Complete', complete: true });
+    expect(phaseGroup(p, p.phases[0]!)).toBe('complete');
+    expect(runEnd(v)).toEqual({ kind: 'pass', title: 'Phase run complete', attentionText: null, items: [] });
+  });
+
+  it('takes Needs you off the sprint when its failure is accepted at the retry limit', () => {
+    const lines = [...waves, ...[1, 2, 3].flatMap((n) => [...start(14 + n * 4, n), ...results(16 + n * 4, n, '8.2')])];
+    const p = project([...lines, [30, 3, '8.2', 'suite', 'accepted', 3, '']]);
+    const v = rail(p, 8, at(40));
+    expect(v.suite).toMatchObject({ state: 'accepted', failures: [{ sprint: '8.2' }], warning: null });
+    expect(card(v, '8.2').state).toBe('complete');
+    expect(card(v, '8.2').runNotes.map((n) => n.resolutionText)).toEqual(
+      Array(3).fill(`Accepted by you at ${formatTime(new Date(at(30)))}; not fixed.`),
+    );
+    expect(phaseBadge(p, p.phases[0]!)).toEqual({ kind: 'pass', text: 'Complete' });
+  });
+
+  it('resolves a sprint failure when a later attempt only warns', () => {
+    const p = project([...waves, ...start(15, 1), ...results(19, 1, '8.1'), ...start(25, 2), ...each(29, 'warn', unowned)]);
+    const v = rail(p, 8, at(40));
+    expect(card(v, '8.1').state).toBe('complete');
+    expect(card(v, '8.1').runNotes[0]?.resolution?.outcome).toBe('cleared');
+  });
+
   it('has no suite line before the run reaches it', () => {
     expect(rail(project(waves), 8).suite).toBeNull();
   });

@@ -84,8 +84,11 @@ export type RunGate = (typeof RUN_GATES)[number];
  * it as it begins a task, and `pass` as it finishes it. On `suite`, phase-verify
  * logs it as the full test suite begins. `start` on any other gate is read as
  * `unknown`, with a warning.
+ *
+ * `accepted` is only valid on `suite`: the user accepted a failing suite. On
+ * any other gate it is read as `unknown`, with a warning.
  */
-export const RUN_RESULTS = ['pass', 'partial', 'warn', 'fail', 'blocked', 'start', 'unknown'] as const;
+export const RUN_RESULTS = ['pass', 'partial', 'warn', 'fail', 'blocked', 'start', 'accepted', 'unknown'] as const;
 
 /** A gate's outcome for one sprint. See {@link RUN_RESULTS}. */
 export type RunResult = (typeof RUN_RESULTS)[number];
@@ -563,13 +566,17 @@ export interface SuiteAttempt {
   attempt: number;
   /** Retry limit as logged (or the reader's default); `0` means no limit. */
   max: number;
-  /** `running` while only its `start` lines are logged; `fail` when any result line failed; else `pass`. */
-  result: 'running' | 'pass' | 'fail';
+  /**
+   * `running` while only its `start` lines are logged; `fail` when any result
+   * line failed; else `warn` when one says `warn` (the suite fails and no
+   * sprint is to blame); else `pass`.
+   */
+  result: 'running' | 'pass' | 'warn' | 'fail';
   /** Each sprint whose result line is `fail`, with that line's summary, in first-seen order. Empty unless `result` is `fail`. */
   failures: Array<{ sprint: string; summary: string }>;
   /** Sprints re-implemented after the previous attempt failed (their `implement` lines sit between the two), in first-seen order. */
   retried: string[];
-  /** The first failing line's summary on `fail`; else the first result's summary (the test count). Empty while running. */
+  /** The first failing line's summary on `fail`, the first `warn` line's on `warn`; else the first result's summary (the test count). Empty while running. */
   summary: string;
   /** `ts` of its first line. */
   startedAt: string;
@@ -617,6 +624,18 @@ export interface SuiteRun {
    * is logged after it: the run stopped for the user.
    */
   escalated: boolean;
+  /** The user's acceptance of the latest attempt's failure, or `null`. A later attempt replaces it. */
+  accepted: SuiteAcceptance | null;
+}
+
+/** The `accepted` lines after a failing suite attempt. */
+export interface SuiteAcceptance {
+  /** The user's reason as logged (may be empty). */
+  reason: string;
+  /** `ts` of the first `accepted` line. */
+  ts: string;
+  /** The sprints with an `accepted` line, in first-seen order. */
+  sprints: string[];
 }
 
 /** All run-log data for one phase. */

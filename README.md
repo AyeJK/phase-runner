@@ -77,7 +77,7 @@ npx phase-viewer@latest
 
 `@latest` makes npx fetch new releases instead of reusing the copy it cached the first time. A newer viewer replaces an older one still running for the project.
 
-Phases running in git worktrees (phase-builder's worktree mode or a desktop side session) show up in the same viewer until their branch is merged. You don't need a second viewer. Needs phase-viewer 0.6.0 or later. The full test suite at the end of each phase shows from 0.7.0; older viewers warn about its log lines.
+Phases running in git worktrees (phase-builder's worktree mode or a desktop side session) show up in the same viewer until their branch is merged. You don't need a second viewer. Needs phase-viewer 0.6.0 or later. The full test suite at the end of each phase shows from 0.7.0; older viewers warn about its log lines. Suite warnings and accepted failures need 0.8.0; older viewers show them as passed.
 
 **Local sessions only.** The viewer serves on `localhost` of the machine that runs it. In a cloud or remote Claude Code session, the skill starts nothing and tells you to run `npx phase-viewer` on your own machine, against your local checkout.
 

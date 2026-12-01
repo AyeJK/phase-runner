@@ -22,7 +22,7 @@ The gate agents and the implementation agents write it; the orchestrator never d
 
 ## The `run_log` block
 
-phase-builder adds this to the verify, wave-test and doc-sync payloads. A gate that gets no `run_log` block writes nothing and behaves exactly as it did before. The verify baseline call never gets one and never writes. The phase-end suite call (`mode: "suite"`) gets one and writes `suite` lines, plus `implement` lines for the sprints a suite retry re-implemented. Its retry implementers get the implementer's block, with the suite's wave number (see [The suite](#the-suite)).
+phase-builder adds this to the verify, wave-test and doc-sync payloads. A gate that gets no `run_log` block writes nothing and behaves exactly as it did before. The verify baseline call never gets one and never writes. The phase-end suite call (`mode: "suite"`) gets one and writes `suite` lines, plus `implement` lines for the sprints a suite retry re-implemented. Its retry implementers get the implementer's block, with the suite's wave number (see [The suite](#the-suite)). The `mode: "accept"` call, made only when the user accepts a suite failure, gets a `run_log` with just `path`: it copies every other value from the suite lines already logged.
 
 ```json
 "run_log": {
@@ -100,7 +100,7 @@ One JSON object per line, UTF-8, `\n`-terminated.
 | `wave` | number | yes | Wave number within the run |
 | `sprint` | string | yes | Sprint id, e.g. `"2.4"`. Every v1 event is about one sprint |
 | `gate` | string | yes | `implement`, `verify`, `wave_test`, `doc_sync`, `task` or `suite` |
-| `result` | string | yes | `pass`, `partial`, `warn`, `fail`, `blocked` or `start` — which ones each gate uses is below. `start` is only ever on `implement`, `task` and `suite` |
+| `result` | string | yes | `pass`, `partial`, `warn`, `fail`, `blocked`, `start` or `accepted` — which ones each gate uses is below. `start` is only ever on `implement`, `task` and `suite`; `accepted` only on `suite` |
 | `attempt` | number | yes | 1-based attempt of this gate in this wave |
 | `max` | number | yes | Retry limit for this gate; `0` means no limit |
 | `summary` | string | yes | One line, at most 200 characters. May be empty. On a `task` line it is the task number and nothing else |
@@ -116,7 +116,8 @@ One JSON object per line, UTF-8, `\n`-terminated.
 | `verify` | phase-verify | Last thing before `VERIFY RESULT`, one line per sprint in `wave_sprints` | `fail`: STATUS is FAIL and the sprint is in `AFFECTED_SPRINTS` (or it's `ALL`). `partial`: the sprint has a non-blocking finding (an `UNVERIFIED` criterion, a scope note). `pass`: neither |
 | `wave_test` | phase-wave-test | Last thing before `WAVE TEST RESULT`, one line per sprint in `wave_sprints` | `fail` / `warn`: STATUS is FAIL / WARN and the sprint is in `AFFECTED_SPRINTS` (or it's `ALL`). `pass`: otherwise |
 | `doc_sync` | phase-doc-sync | Last thing before `DOC SYNC RESULT`, after its edits, one line per sprint in the payload. The next wave's implementation may already be running: its `start` and `task` lines can come before this line, its `implement` `pass` / `blocked` lines still come after, because verify waits for doc-sync | `pass` if its statuses were applied, `fail` if it's listed in `FAILURES` |
-| `suite` | phase-verify, `mode: "suite"` | The phase-end full test suite (phase-builder 3g), after the last wave's `doc_sync`. Two appends per run of it, one line per sprint in `wave_sprints` each: `start` before any command runs, then the result before `VERIFY RESULT`. `wave` is the suite's own number: see [The suite](#the-suite) | `start` first. Then `fail` if STATUS is FAIL and the sprint is in `AFFECTED_SPRINTS`, or on every line when `AFFECTED_SPRINTS` is `NONE`; else `pass` |
+| `suite` | phase-verify, `mode: "suite"` | The phase-end full test suite (phase-builder 3g), after the last wave's `doc_sync`. Two appends per run of it, one line per sprint in `wave_sprints` each: `start` before any command runs, then the result before `VERIFY RESULT`. `wave` is the suite's own number: see [The suite](#the-suite) | `start` first. Then, when STATUS is FAIL and `AFFECTED_SPRINTS` is `NONE`, `warn` on every line: the suite fails and no sprint is to blame. Otherwise `fail` if STATUS is FAIL and the sprint is in `AFFECTED_SPRINTS`; else `pass` |
+| `suite` | phase-verify, `mode: "accept"` | Only after the user accepts a failing suite: one line per sprint whose latest result is `fail` or `warn`, with that line's `wave`, `attempt` and `max`. It runs no tests | `accepted` |
 
 Summaries:
 
@@ -126,7 +127,7 @@ Summaries:
 - `verify`: on `fail`, that sprint's first `FAILURES` line without its sprint-id prefix. Otherwise `criteria {met}/{total} met`, plus `; {k} unverified` when there are any.
 - `wave_test`: on `fail` / `warn`, the sprint's first failure or issue. Otherwise `{n} URLs, {m} viewports`.
 - `doc_sync`: `{k} tasks updated`, or the reason from `FAILURES`.
-- `suite` `start`: empty. `suite` `pass` / `fail`: on `fail`, the sprint's first `FAILURES` line without its sprint-id prefix (with `NONE`, the first failure); otherwise the `TESTS` count, e.g. `412/412 passed`.
+- `suite` `start`: empty. `fail`: the sprint's first `FAILURES` line without its sprint-id prefix. `warn`: the test count and the first failure, e.g. `146/148 passed; db.test.ts: expected 3 rows` (the failure alone for a build or typecheck error). `pass`: the `TESTS` count, e.g. `412/412 passed`. `accepted`: the user's reason, or empty.
 
 ### attempt and max
 
@@ -158,6 +159,7 @@ After the last wave's `doc_sync`, once per phase:
 ```
 suite start → suite                                            attempt 1
 implement start → task start / pass … → implement → suite start → suite    attempt 2 (after a suite FAIL: only the re-implemented sprints get implement lines)
+suite accepted                                                             only if the user accepts the latest failure
 ```
 
 ### The suite
@@ -170,7 +172,7 @@ An implementer's `task` lines come after its `start` line and before phase-verif
 
 The next wave's implementation starts at the same time as doc-sync, so its `start` and `task` lines (carrying the next wave's number) can land before or among this wave's `doc_sync` lines. Place them by `wave`, not by position. In a log with no `start` lines, a reader that marks "wave N+1 implementing" from wave N's `doc_sync` line is up to a minute late.
 
-On a wave-test retry the sequence is `implement start → implement → verify → wave_test` again. An escalation writes nothing: a reader sees a `fail` at `attempt == max` (with `max > 0`) and no later line for that sprint.
+On a wave-test retry the sequence is `implement start → implement → verify → wave_test` again. An escalation writes nothing: a reader sees a `fail` at `attempt == max` (with `max > 0`) and no later line for that sprint. The one user decision that is logged is accepting a failing phase suite (`suite` `accepted`).
 
 ---
 
@@ -236,5 +238,6 @@ For tools that consume it:
 - `task` lines are markers like `implement` `start`: never count one as an attempt, a retry or a gate result, and never let one cut a wave or move a wave's start or end. Place each one the way a `start` line is placed, in the wave its `wave` names. Skip a `task` line whose `summary` isn't a whole number, and ignore a task number the sprint doesn't have.
 - For each sprint in a wave, the latest `task` line per task number says where that task stands: `start` means the implementer is working on it, `pass` means it is built and not yet verified. The gates still decide whether the work passes, and a task is done only when doc-sync marks it in the phase file, so drop what the `task` lines say once the sprint's `doc_sync` line lands. A `start` with no `pass` after it when the sprint's `implement` result line lands is not a running task any more: the implementer left it unfinished, or its `pass` append failed.
 - A log may have no `task` lines at all (runs logged before implementers wrote them, an implementation prompt with no `RUN LOG` section, or failed appends). Everything else reads the same with or without them.
-- `suite` lines are markers too: never part of a wave, never a gate step of a sprint's wave, and never a cut. They belong to the run of the line before them. Once a run has a `suite` line, every later `implement` and `task` line in that run with the same `wave` belongs to the suite (a retry), not to a wave. Each run of the suite is one `start` set followed by one result set; the latest set says where the suite stands: `start` alone is running, any `fail` is failed, else passed. After a `fail`, a sprint's `implement` `start` means it is being re-implemented. A `fail` at `attempt >= max` (with `max > 0`) and no later line in the log is an escalation.- Parallel implementers append at nearly the same moment. Each line is one short `>>` write; the skip-unparseable rule above covers the rare garbled one.
+- `suite` lines are markers too: never part of a wave, never a gate step of a sprint's wave, and never a cut. They belong to the run of the line before them. Once a run has a `suite` line, every later `implement` and `task` line in that run with the same `wave` belongs to the suite (a retry), not to a wave. Each run of the suite is one `start` set followed by one result set; the latest set says where the suite stands: `start` alone is running, any `fail` is failed, else any `warn` is failing with no sprint to blame (never show it as a sprint's failure), else passed. `accepted` lines are not a result set: when they follow the latest results, the user accepted that failure and nothing is pending; a later `start` set supersedes both. Ignore `accepted` lines with no results before them in their run. Logs written before `warn` and `accepted` existed have `fail` on every line for an unowned failure, and read as failed. After a `fail`, a sprint's `implement` `start` means it is being re-implemented. A `fail` at `attempt >= max` (with `max > 0`) and no later line in the log is an escalation.
+- Parallel implementers append at nearly the same moment. Each line is one short `>>` write; the skip-unparseable rule above covers the rare garbled one.
 - Wave start, wave end and escalation are derived from the events, never logged as events of their own.

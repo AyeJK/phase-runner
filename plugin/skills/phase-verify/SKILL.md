@@ -1,13 +1,13 @@
 ---
 name: phase-verify
-description: "Per-wave CLI verification for phase-builder. Spawned as a sub-agent after implementation calls return — runs the project's build and typecheck, the tests related to the wave's changes, and sprint acceptance grep patterns, then reviews the wave diff against a contract: a verdict per acceptance criterion, test-integrity checks, and scope against each sprint's Module column. Once per phase, in suite mode, runs the full test suite. Returns structured VERIFY RESULT. Orchestrator must never run CLI checks directly for verification."
+description: "Per-wave CLI verification for phase-builder. Spawned as a sub-agent after implementation calls return — runs the project's build and typecheck, the tests related to the wave's changes, and sprint acceptance grep patterns, then reviews the wave diff against a contract: a verdict per acceptance criterion, test-integrity checks, and scope against each sprint's Module column. Once per phase, in suite mode, runs the full test suite; in accept mode it only records that the user accepted a suite failure. Returns structured VERIFY RESULT. Orchestrator must never run CLI checks directly for verification."
 ---
 
 # Phase Verify
 
 Per-wave CLI verification sub-agent. **Read-only for phase plan files** — do not fix app code unless the orchestrator sets `fix_mode: true` (default `false` → report FAIL so the implementation agent fixes).
 
-The **phase-builder orchestrator** spawns you after implementation calls in a wave return. On **data-only** waves you gate doc-sync; on **UI** waves you gate wave-test (doc-sync runs only after wave-test passes). Once per phase, after the last wave, it spawns you in `mode: "suite"` to run the full test suite (see Suite mode).
+The **phase-builder orchestrator** spawns you after implementation calls in a wave return. On **data-only** waves you gate doc-sync; on **UI** waves you gate wave-test (doc-sync runs only after wave-test passes). Once per phase, after the last wave, it spawns you in `mode: "suite"` to run the full test suite (see Suite mode). If the user then accepts a suite failure, it spawns you in `mode: "accept"` to record that (see Accept mode).
 
 ---
 
@@ -15,7 +15,7 @@ The **phase-builder orchestrator** spawns you after implementation calls in a wa
 
 The orchestrator MUST:
 
-1. Spawn **one** verify call per wave (after all implementation calls in the wave return), plus **one** `mode: "suite"` call at the end of the phase
+1. Spawn **one** verify call per wave (after all implementation calls in the wave return), plus **one** `mode: "suite"` call at the end of the phase (and, only when the user accepts a suite failure, one `mode: "accept"` call)
 2. Wait for `VERIFY RESULT:` before doc-sync (data-only) or before wave-test (UI waves)
 3. On `STATUS: FAIL` — orchestrator re-spawns affected implementation sprint(s) with `FAILURES`, then re-spawns verify until it passes the gate (`PASS`, or `PARTIAL` outside strict mode) or hits the retry limit (default 3, then escalate to user)
 4. Log only one line: `✓ Verify — {sprint ids} ({summary}; criteria {met}/{total} met)` — no CLI commands run directly in the orchestrator thread
@@ -72,7 +72,7 @@ The orchestrator MUST NOT run build/typecheck/test commands, or grep for accepta
 | `acceptance` per sprint | Every acceptance criterion, verbatim. Each one gets a verdict in the review contract |
 | `tasks` per sprint | Task text plus its Module cell (`null` when the row has none). Module cells define the sprint's scope; task text decides whether a test change was asked for. `"manual": true` marks a task only the user can do |
 | `diff_base` | Git tree sha marking where this wave started. `null` → diff against `HEAD` at low confidence (see Review contract) |
-| `mode` | `verify` (default), `baseline` — see Baseline mode — or `suite` — see Suite mode |
+| `mode` | `verify` (default), `baseline` — see Baseline mode — `suite` — see Suite mode — or `accept` — see Accept mode |
 | `leak_check` | Worktree mode only. Run `git -C {repo_root} status --porcelain`; any path not in `baseline` means a sub-agent edited the main checkout instead of the worktree → `STATUS: FAIL`, list the paths in `FAILURES` |
 | `run_log` | Optional. When present, append `implement` and `verify` events (see Run log). Absent → write nothing |
 
@@ -220,11 +220,30 @@ SNAPSHOT: {tree sha, or NONE — reason (e.g. not a git repo)}
 
 1. If `run_log` is present: append one `implement` line per `sprint_results` entry, as in step 1b, when there are any; then the `suite` `start` lines, as their own command. Then take `NOW=$(snap)`, as in step 2, and run build, typecheck and the **full** test suite from app_root — the commands as they are, no test selection.
 2. No acceptance checks and no review contract: every wave already had both.
-3. **Map each failure to sprints** by path: the failing test file, and the source files its stack trace or imports name, against each sprint's Module cells. A failing test that maps to no sprint, and imports nothing the run changed (`git diff --name-only {diff_base} "$NOW"`, when `diff_base` isn't `null`), may predate the phase: leave it out of `AFFECTED_SPRINTS` and say so in NOTES.
+3. **Map each failure to sprints** by path: the failing test file, and the source files its stack trace or imports name, against each sprint's Module cells. A failing test that maps to no sprint, and imports nothing the run changed (`git diff --name-only {diff_base} "$NOW"`, when `diff_base` isn't `null`), may predate the phase: leave it out of `AFFECTED_SPRINTS` and say so in NOTES. Never put a sprint in `AFFECTED_SPRINTS` just to give a failure an owner: `NONE` is a valid answer, logged as `warn`.
 4. `leak_check` applies as in verify mode.
 5. Once STATUS is decided, if `run_log` is present, append the `suite` result lines.
 
-Return the normal block with `COMMAND`, `TESTS`, `FAILURES` (one line per failure, starting with the sprint id), `AFFECTED_SPRINTS` (sprint ids, or `NONE` when no failure maps to a sprint) and `NOTES`. Set `CRITERIA`, `TEST_INTEGRITY`, `SCOPE` and `E2E_SPECS` to `SKIPPED (suite)`. STATUS is `PASS` or `FAIL` — never `PARTIAL`.
+Return the normal block with `COMMAND`, `TESTS`, `FAILURES` (one line per failure, starting with the sprint id; a failure that maps to no sprint has no id), `AFFECTED_SPRINTS` (sprint ids, or `NONE` when no failure maps to a sprint) and `NOTES`. Set `CRITERIA`, `TEST_INTEGRITY`, `SCOPE` and `E2E_SPECS` to `SKIPPED (suite)`. STATUS is `PASS` or `FAIL` — never `PARTIAL`.
+
+---
+
+## Accept mode
+
+`mode: "accept"` — sent only after the user has said to accept (skip) a failing phase suite. The payload is `{ "mode": "accept", "run_log": { "path": "..." }, "reason": "the user's words in one line, or empty" }`. Run no build, typecheck or tests, and change nothing but the run log. Every other value comes from the log itself, so this also works in a later session.
+
+1. Read `run_log.path`. Find the last `suite` `start` line; the `suite` lines after it are the latest results.
+2. Write nothing and return `NOTHING_TO_ACCEPT`, with the reason, when: there are no `suite` lines; none of the latest results is `fail` or `warn` (it passed, is still running, or has no results); an `accepted` line already follows them; or a line with a lower `wave` follows them (a newer run of the phase has started).
+3. Otherwise, for each latest result line that is `fail` or `warn`, append one `suite` `accepted` line with that line's `phase`, `wave`, `sprint`, `attempt` and `max`, and `reason` as the summary. Use the append line under Run log, chained in one command.
+
+Return only:
+
+```
+SUITE ACCEPT RESULT:
+STATUS: RECORDED | NOTHING_TO_ACCEPT | FAILED
+SPRINTS: [sprint ids written, or NONE]
+NOTES: [why nothing was written, or the append error]
+```
 
 ---
 
@@ -241,7 +260,8 @@ mkdir -p "$(dirname '{path}')" && printf '{"v":1,"ts":"%s","phase":%d,"wave":%d,
 | Step 1b (suite mode: step 1) | `implement` | entry in `run_log.sprint_results` | `blocked` if its `blocked` list is non-empty, else `pass` | `done 1,2,3; blocked 4 — {notes}`. Empty `blocked` list → drop `; blocked …` entirely (`done 1,2 — {notes}`, never `blocked none`); empty notes → drop ` — {notes}` |
 | Step 6b | `verify` | sprint in `wave_sprints` | `fail` if STATUS is FAIL and the sprint is in `AFFECTED_SPRINTS` (or it's `ALL`); `partial` if it has an `UNVERIFIED` criterion or a scope note; else `pass` | on `fail`, its first `FAILURES` line without the sprint id; else `criteria {met}/{total} met`, plus `; {k} unverified` |
 | Suite mode, step 1 | `suite` | sprint in `wave_sprints` | `start` | empty: `'{summary}'` becomes `''` |
-| Suite mode, step 5 | `suite` | sprint in `wave_sprints` | `fail` if STATUS is FAIL and the sprint is in `AFFECTED_SPRINTS`, or on every line when it's `NONE`; else `pass` | on `fail`, its first `FAILURES` line without the sprint id (with `NONE`, the first failure); else the `TESTS` count (`412/412 passed`) |
+| Suite mode, step 5 | `suite` | sprint in `wave_sprints` | STATUS is FAIL and `AFFECTED_SPRINTS` is `NONE`: `warn` on every line (no sprint failed). STATUS is FAIL and the sprint is in `AFFECTED_SPRINTS`: `fail`. Else `pass` | on `fail`, its first `FAILURES` line without the sprint id; on `warn`, the test count and the first failure (`146/148 passed; db.test.ts: expected 3 rows`), or the failure alone for a build or typecheck error; else the `TESTS` count (`412/412 passed`) |
+| Accept mode, step 3 | `suite` | latest result line that is `fail` or `warn` | `accepted` | `reason`, or empty |
 
 - Summaries are one line, at most 200 characters. Write a straight apostrophe as `'\''`; type everything else as-is, including `"` and `\`. Never backslash-escape a character: inside single quotes `\"` stays two characters and lands in the log as `/'`.
 - Use a POSIX shell (Git Bash on Windows). Two separate appends: the `implement` lines at step 1b, before any check runs, and the `verify` lines at step 6b. Suite mode: the `implement` lines (if any), then the `suite` `start` lines, then the `suite` result lines, each its own append. Lines of the same gate can be chained with `&&` in one call; never chain `implement` and `verify` lines together.

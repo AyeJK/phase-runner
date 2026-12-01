@@ -45,9 +45,10 @@ export function phaseRuns(project: Project, phase: number): PhaseRuns | null {
  * `running` (its start lines are logged, no result yet), `failed` (retries
  * left, or the run stopped: the viewer doesn't guess which), `retrying` (it
  * failed and a sprint is being re-implemented), `escalated` (it failed at its
- * retry limit), `passed`.
+ * retry limit), `warned` (it fails and no sprint is to blame: waiting on you),
+ * `accepted` (you accepted the failure), `passed`.
  */
-export type SuiteState = 'running' | 'failed' | 'retrying' | 'escalated' | 'passed';
+export type SuiteState = 'running' | 'failed' | 'retrying' | 'escalated' | 'warned' | 'accepted' | 'passed';
 
 /**
  * The phase-end full test suite of the phase's latest run, or `null` when
@@ -65,8 +66,15 @@ export function currentSuite(runs: PhaseRuns | null): SuiteRun | null {
 export function suiteState(suite: SuiteRun): SuiteState {
   if (suite.latest.result === 'running') return 'running';
   if (suite.latest.result === 'pass') return 'passed';
+  if (suite.accepted) return 'accepted';
   if (suite.escalated) return 'escalated';
-  return suite.retrying.length > 0 ? 'retrying' : 'failed';
+  if (suite.retrying.length > 0) return 'retrying';
+  return suite.latest.result === 'warn' ? 'warned' : 'failed';
+}
+
+/** Nothing about the suite is left to do: it passed, or you accepted its failure. */
+export function isSuiteSettled(state: SuiteState): boolean {
+  return state === 'passed' || state === 'accepted';
 }
 
 /** Whether a suite state means the run isn't over: running, failed with retries left, or retrying. */

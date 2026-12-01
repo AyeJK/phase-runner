@@ -91,8 +91,14 @@ export interface AttemptResolution {
   gate: RunGate;
   /** Logged attempt of the passing run. */
   attempt: number;
-  /** `ts` of the passing run. */
+  /** `ts` of the passing run (of the acceptance, when `outcome` is `accepted`). */
   ts: string;
+  /**
+   * Set when no run passed: `accepted` (you accepted the full test suite's
+   * failure), `cleared` (a later suite attempt still failed, but not on this
+   * sprint). Absent for a pass.
+   */
+  outcome?: 'accepted' | 'cleared';
 }
 
 /** One failed attempt, as an attempt note under the pipeline. */
@@ -496,6 +502,10 @@ export function attemptTitle(note: Pick<AttemptNote, 'gate' | 'attempt'>): strin
 /** "Fixed in implement attempt 2; verify passed at 2:44 PM." or "Wave test attempt 2 passed at 3:01 PM." */
 export function resolutionText(resolution: AttemptResolution): string {
   const at = formatTime(resolution.ts);
+  if (resolution.outcome === 'accepted') return `Accepted by you at ${at}; not fixed.`;
+  if (resolution.outcome === 'cleared') {
+    return `${GATE_NAMES[resolution.gate]} attempt ${resolution.attempt} no longer failed on this sprint (${at}).`;
+  }
   if (resolution.implementAttempt !== null) {
     return `Fixed in implement attempt ${resolution.implementAttempt}; ${GATE_NAMES[resolution.gate].toLowerCase()} passed at ${at}.`;
   }

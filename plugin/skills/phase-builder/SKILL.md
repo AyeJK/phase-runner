@@ -253,6 +253,8 @@ What would you like to do?
 
 Do **not** silently retry beyond max. Wait for user response before option 1 or 2.
 
+At the phase suite gate (3g), option 2 also records the acceptance: see **Accepting a suite failure** there.
+
 Log each retry: `↻ Verify — 5.3 (retry 2/3)` or `↻ Wave test — 5.3 (retry 2/3)`.
 
 ---
@@ -802,7 +804,23 @@ Spawn **exactly one** verify call:
 |---------------|---------------------|
 | PASS | `✓ Suite — phase {N} ({tests})` → Step 4 |
 | FAIL, `AFFECTED_SPRINTS` lists sprints | **3g-suite-retry** |
-| FAIL, `AFFECTED_SPRINTS: NONE` | No sprint owns the failure — it may predate the phase. Don't retry; escalate (see Retry limits) with the failures |
+| FAIL, `AFFECTED_SPRINTS: NONE` | No sprint owns the failure — it may predate the phase. Don't retry; escalate with the message below |
+
+For `NONE` no retry limit was reached, so say what happened instead:
+
+```
+⚠ Full test suite failing — not traced to any sprint in this run
+
+{FAILURES}
+{NOTES that bear on whether it predates the phase}
+
+Options:
+  1. Re-run the suite — once the cause is dealt with
+  2. Accept the failure — record it in the run log and finish the phase
+  3. Stop here
+
+What would you like to do?
+```
 
 **3g-suite-retry:**
 
@@ -811,13 +829,21 @@ Spawn **exactly one** verify call:
 3. A retry that reports `BLOCKED` stops the run as in 3d.
 4. Wait for every `SPRINT RESULT:` → re-spawn the suite verify only. Repeat until PASS, the user says stop/skip, or escalation.
 
+**Accepting a suite failure.** Only on the user's word: option 2 above or at the suite's retry limit, or a later request to accept or skip it (including one an earlier session left behind). Spawn one call and wait for `SUITE ACCEPT RESULT:`:
+
+- **description:** `Verify accept — phase {N}`
+- **prompt:** load the `phase-verify` skill per runtime-adapter.md; JSON payload `{ "mode": "accept", "run_log": { "path": "..." }, "reason": "{the user's reason in one line, or empty — never one you made up}" }`
+- **model:** `gate_model` if resolved
+
+`RECORDED` → `✓ Suite — failure accepted, recorded` → Step 4. Anything else → say so with its NOTES and go on to Step 4; never write the line yourself. Option 3 (stop) records nothing: the failure stays open.
+
 No doc-sync: the sprints are already done in the phase file. A retried UI sprint isn't wave-tested again — list it under "Needs a human check" at the checkpoint. Logs: `↻ Suite — 5.3 (retry {n}/{max})`.
 
 ---
 
 ## Step 4 — Phase Boundary Checkpoint
 
-After all sprints in the current phase are done (or you've reached the end of what was requested) and the phase suite gate (3g) has passed or been skipped by the user, **always pause** — never auto-advance to the next phase.
+After all sprints in the current phase are done (or you've reached the end of what was requested) and the phase suite gate (3g) has passed or the user has accepted its failure, **always pause** — never auto-advance to the next phase.
 
 **Before generating the checkpoint message:**
 - Re-read the completed phase file to get accurate sprint titles and task counts. Do not rely on memory — invent nothing. Every task still `MANUAL` in it goes on the manual list, including ones planned that way in sprints that ran.
@@ -831,6 +857,8 @@ Sprints run:
   ✓ Sprint {X.1} — {exact title from phase file} ({N} tasks)
   ✓ Sprint {X.2} — {exact title from phase file} ({N} tasks)
   ...
+{if the user accepted a suite failure}
+  ~ Full test suite — still failing, accepted by you: {first failure}
 {if any blockers were hit}
   ⚠ Sprint {X.Y} — {Title} has {N} blocked task(s) remaining
 {if any MANUAL tasks — reported this run, overridden to MANUAL, or in sprints skipped for being manual-only}
@@ -895,7 +923,7 @@ Migrations merged from a worktree are already applied to the shared local databa
 | Wave test returns FAIL | 3f-retry loop — re-implement, re-verify, re-test; no doc-sync until wave-test pass |
 | Wave test retry limit reached | Escalate with failure summary; wait for user |
 | Wave test returns WARN | Never retry; keep the issues for the Step 4 checkpoint (strict mode: treat as FAIL) |
-| Phase suite gate (3g) returns FAIL | 3g-suite-retry for `AFFECTED_SPRINTS`; escalate at max, or at once when `AFFECTED_SPRINTS: NONE` |
+| Phase suite gate (3g) returns FAIL | 3g-suite-retry for `AFFECTED_SPRINTS`; escalate at max, or at once when `AFFECTED_SPRINTS: NONE`; user accepts → `mode: "accept"` call |
 | Doc-sync returns FAILED / PARTIAL | Do not advance wave; show FAILURES; retry doc-sync or fix phase file manually |
 | Orchestrator tempted to edit phase file directly | Don't — spawn doc-sync instead |
 | Orchestrator tempted to run a CLI check directly | Don't — spawn phase-verify instead |

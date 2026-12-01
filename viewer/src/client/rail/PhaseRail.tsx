@@ -164,7 +164,9 @@ export function PhaseRail({ project, phase, headingLevel = 1 }: PhaseRailProps) 
  * wave's ("Full test suite · Passed · 412/412 passed · 3 min"), quiet once it
  * passes, blue while it runs or a failed sprint is re-implemented. A failure
  * lists each sprint it failed on, with the failure as logged, in red (pink at
- * the retry limit) until an attempt passes. Links go to the sprint's row.
+ * the retry limit) until an attempt passes. Links go to the sprint's row. A
+ * failure no sprint caused is one amber note with no sprint. Once you accept a
+ * failure the notes turn quiet and a last line says when, and why.
  */
 function SuiteSection({ suite, Heading }: { suite: SuiteView; Heading: 'h2' | 'h3' }) {
   const items: ReactNode[] = [
@@ -182,6 +184,7 @@ function SuiteSection({ suite, Heading }: { suite: SuiteView; Heading: 'h2' | 'h
   } else {
     items.push(
       <span key="state" className={`suite-state ${suite.state}`} data-testid="suite-state">
+        {suite.state === 'warned' && <StatusIcon kind="warn" />}
         {suite.stateText}
       </span>,
     );
@@ -193,23 +196,37 @@ function SuiteSection({ suite, Heading }: { suite: SuiteView; Heading: 'h2' | 'h
       {suite.durationText}
     </span>,
   );
-  const failedLook = suite.state === 'escalated' ? 'needs' : 'failed';
+  const failedLook = suite.state === 'escalated' ? 'needs' : suite.state === 'accepted' ? 'quiet' : 'failed';
+  const failedIcon = suite.state === 'escalated' ? 'needs' : suite.state === 'accepted' ? 'warn' : 'fail';
   return (
     <section className="wave suite" aria-label="Full test suite" data-testid="suite" data-state={suite.state}>
       <Heading className="wave-h">
         <Dotted items={items} />
       </Heading>
-      {suite.failures.length > 0 && (
+      {(suite.failures.length > 0 || suite.warning !== null || suite.accepted !== null) && (
         <ul className="suite-failures">
+          {suite.warning !== null && (
+            <li className={`run-note ${suite.accepted ? 'quiet' : 'warn'}`} data-testid="suite-warning">
+              <StatusIcon kind="warn" />
+              <b>No sprint to blame</b>
+              {suite.warning !== '' && <code>{suite.warning}</code>}
+            </li>
+          )}
           {suite.failures.map((f) => (
             <li key={f.sprint} className={`run-note ${failedLook}`} data-testid="suite-failure" data-sprint={f.sprint}>
-              <StatusIcon kind={suite.state === 'escalated' ? 'needs' : 'fail'} />
+              <StatusIcon kind={failedIcon} />
               <b>
                 <a href={`#${paths.sprintSection(encodeURIComponent(f.sprint))}`}>Sprint {f.sprint}</a>
               </b>
               {f.summary !== '' && <code>{f.summary}</code>}
             </li>
           ))}
+          {suite.accepted !== null && (
+            <li className="suite-accepted" data-testid="suite-accepted">
+              Accepted by you{suite.accepted.time !== '' && ` at ${suite.accepted.time}`}
+              {suite.accepted.reason !== '' && `: ${suite.accepted.reason}`}
+            </li>
+          )}
         </ul>
       )}
     </section>

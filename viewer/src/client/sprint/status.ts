@@ -8,7 +8,8 @@
  * tasks left ("Needs you", violet `manual`; pink wins when both apply), then
  * the latest run's phase-end full test suite (escalated: "Needs you", pink;
  * running: "Running · full test suite"; retrying: "Running · full test suite
- * retry"; failed: "Full test suite failed", red), then every eligible task done ("Complete"), then a running
+ * retry"; failed: "Full test suite failed", red; failing with no sprint to blame:
+ * "Test suite warning", amber; an accepted failure says nothing here), then every eligible task done ("Complete"), then a running
  * sprint ("Running · wave 1 of 2", from the wave count in `live/derive.ts`),
  * else a plain tag: "Not started" (nothing done), "Waiting" (some tasks
  * done), "Deferred" / "Cut" (nothing eligible).
@@ -30,7 +31,7 @@ import { liveView } from '../live/derive.js';
 
 /** A status badge (`.status.{kind}`) or a plain tag (`.tag`). */
 export type BadgeView =
-  | { kind: 'pass' | 'run' | 'needs' | 'manual' | 'fail'; text: string }
+  | { kind: 'pass' | 'run' | 'needs' | 'manual' | 'fail' | 'warn'; text: string }
   | { kind: 'tag'; text: string };
 
 /** The plain tag for something that isn't complete, running or blocked. */
@@ -63,6 +64,7 @@ export function phaseBadge(project: Project, phase: Phase): BadgeView {
     if (state === 'running') return { kind: 'run', text: 'Running · full test suite' };
     if (state === 'retrying') return { kind: 'run', text: 'Running · full test suite retry' };
     if (state === 'failed') return { kind: 'fail', text: 'Full test suite failed' };
+    if (state === 'warned') return { kind: 'warn', text: 'Test suite warning' };
   }
   if (progress && progress.eligible > 0 && progress.done === progress.eligible) return { kind: 'pass', text: 'Complete' };
   if (statuses.includes('running')) {

@@ -191,7 +191,10 @@ export function deriveRun(events: readonly RunEvent[], options: DeriveRunOptions
     list.push(line);
   }
   const suites: SuiteRun[] = [];
-  for (const [r, lines] of suiteByRun) suites.push(buildSuite(r, lines, lastLogLine));
+  for (const [r, lines] of suiteByRun) {
+    // `accepted` lines with no attempt before them in the run say nothing.
+    if (lines.some((e) => isSuiteLine(e) && e.result !== 'accepted')) suites.push(buildSuite(r, lines, lastLogLine));
+  }
   suites.sort((a, b) => a.latest.line - b.latest.line);
 
   return { waves, escalations, sprintHistory, suites };
@@ -207,7 +210,8 @@ export function isSuiteLine(event: Pick<RunEvent, 'gate'>): boolean {
  * `task` lines of its retries) as a {@link SuiteRun}. See the module comment.
  */
 function buildSuite(run: number, all: readonly RunEvent[], lastLogLine: number): SuiteRun {
-  const lines = all.filter(isSuiteLine);
+  // `accepted` lines are the user's decision about an attempt, not part of one.
+  const lines = all.filter((e) => isSuiteLine(e) && e.result !== 'accepted');
   const implement = all.filter((e) => e.gate === 'implement');
   const groups: RunEvent[][] = [];
   let current: RunEvent[] | null = null;
@@ -228,9 +232,22 @@ function buildSuite(run: number, all: readonly RunEvent[], lastLogLine: number):
   });
   const latest = history[history.length - 1]!;
 
+  const acceptedLines =
+    latest.result === 'fail' || latest.result === 'warn'
+      ? all.filter((e) => isSuiteLine(e) && e.result === 'accepted' && e.line > latest.lastLine)
+      : [];
+  const accepted =
+    acceptedLines.length === 0
+      ? null
+      : {
+          reason: acceptedLines[0]!.summary,
+          ts: acceptedLines[0]!.ts,
+          sprints: [...new Set(acceptedLines.map((e) => e.sprint))],
+        };
+
   // Retries after the latest attempt's results: the latest implement line per sprint.
   const retrying = new Map<string, SuiteRetry>();
-  if (latest.result !== 'running') {
+  if (latest.result !== 'running' && accepted === null) {
     for (const e of implement) {
       if (e.line <= latest.lastLine) continue;
       retrying.set(e.sprint, { sprint: e.sprint, state: isStartMarker(e) ? 'implementing' : 'implemented', attempt: e.attempt });
@@ -258,6 +275,7 @@ function buildSuite(run: number, all: readonly RunEvent[], lastLogLine: number):
     retries,
     escalated:
       latest.result === 'fail' && latest.max > 0 && latest.attempt >= latest.max && latest.lastLine >= lastLogLine,
+    accepted,
   };
 }
 
@@ -266,16 +284,17 @@ function suiteAttempt(lines: readonly RunEvent[], retried: string[]): SuiteAttem
   const last = lines[lines.length - 1]!;
   const results = lines.filter((e) => e.result !== 'start');
   const fails = results.filter((e) => e.result === 'fail');
+  const warns = results.filter((e) => e.result === 'warn');
   const failures: Array<{ sprint: string; summary: string }> = [];
   for (const e of fails) if (!failures.some((f) => f.sprint === e.sprint)) failures.push({ sprint: e.sprint, summary: e.summary });
   const attempt = Math.max(...lines.map((e) => e.attempt));
   return {
     attempt,
     max: last.max,
-    result: results.length === 0 ? 'running' : fails.length > 0 ? 'fail' : 'pass',
+    result: results.length === 0 ? 'running' : fails.length > 0 ? 'fail' : warns.length > 0 ? 'warn' : 'pass',
     failures,
     retried,
-    summary: (fails[0] ?? results[0])?.summary ?? '',
+    summary: (fails[0] ?? warns[0] ?? results[0])?.summary ?? '',
     startedAt: first.ts,
     updatedAt: last.ts,
     line: first.line,
